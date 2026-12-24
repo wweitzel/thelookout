@@ -59,8 +59,6 @@ func chatHandler(w http.ResponseWriter, r *http.Request) {
 		mu.Unlock()
 	}()
 
-	_ = conn.WriteMessage(websocket.TextMessage, mustJSON(chatMessage{Name: "System", Text: "You have joined the chat room."}))
-
 	for {
 		_, data, err := conn.ReadMessage()
 		if err != nil {

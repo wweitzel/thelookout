@@ -35,7 +35,7 @@ jobs:
           context: .
           push: true
           tags: ${{ secrets.DOCKERHUB_USERNAME }}/thelookout
-      - name: Restart API
+      - name: Restart API and chat
         env:
           SSH_KEY: ${{ secrets.EC2_PRIVATE_SSH_KEY }}
           IMAGE: ${{ secrets.DOCKERHUB_USERNAME }}/thelookout
@@ -46,4 +46,6 @@ jobs:
             docker pull $IMAGE &&
             (docker rm -f thelookout-server || true) &&
             docker run -d --network host --restart unless-stopped --name thelookout-server $IMAGE &&
+            (docker rm -f thelookout-chat || true) &&
+            docker run -d --network host --restart unless-stopped --name thelookout-chat $IMAGE ./bin/chat &&
             docker image prune -f"
