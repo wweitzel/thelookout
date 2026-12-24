@@ -15,12 +15,15 @@ type chatMessage struct {
 	Text string `json:"text"`
 }
 
+const maxHistory = 100
+
 var (
 	upgrader = websocket.Upgrader{
 		CheckOrigin: func(r *http.Request) bool { return true },
 	}
-	mu       sync.Mutex
-	clients  = make(map[*websocket.Conn]struct{})
+	mu      sync.Mutex
+	clients = make(map[*websocket.Conn]struct{})
+	history []chatMessage
 )
 
 func mustJSON(v interface{}) []byte {
@@ -31,6 +34,10 @@ func mustJSON(v interface{}) []byte {
 func broadcast(msg chatMessage) {
 	mu.Lock()
 	defer mu.Unlock()
+	history = append(history, msg)
+	if len(history) > maxHistory {
+		history = append([]chatMessage(nil), history[len(history)-maxHistory:]...)
+	}
 	for conn := range clients {
 		_ = conn.WriteMessage(websocket.TextMessage, mustJSON(msg))
 	}
@@ -51,6 +58,9 @@ func chatHandler(w http.ResponseWriter, r *http.Request) {
 
 	mu.Lock()
 	clients[conn] = struct{}{}
+	for _, msg := range history {
+		_ = conn.WriteMessage(websocket.TextMessage, mustJSON(msg))
+	}
 	mu.Unlock()
 
 	defer func() {
