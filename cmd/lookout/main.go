@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"sync"
+	"time"
 
 	"github.com/gorilla/websocket"
 )
@@ -58,6 +59,28 @@ func mustJSON(v interface{}) []byte {
 	return b
 }
 
+func removeClientLocked(conn *websocket.Conn) *client {
+	c, ok := clients[conn]
+	if !ok {
+		return nil
+	}
+	delete(clients, conn)
+	_ = conn.Close()
+	return c
+}
+
+func broadcastLocked(msg []byte, except *websocket.Conn) {
+	for oc, other := range clients {
+		if oc == except {
+			continue
+		}
+		_ = other.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+		if err := other.conn.WriteMessage(websocket.TextMessage, msg); err != nil {
+			_ = oc.Close()
+		}
+	}
+}
+
 func wsHandler(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/ws" {
 		http.Error(w, "not found", http.StatusNotFound)
@@ -68,6 +91,13 @@ func wsHandler(w http.ResponseWriter, r *http.Request) {
 		log.Printf("upgrade: %v", err)
 		return
 	}
+
+	conn.SetReadLimit(4096)
+	_ = conn.SetReadDeadline(time.Now().Add(60 * time.Second))
+	conn.SetPongHandler(func(string) error {
+		_ = conn.SetReadDeadline(time.Now().Add(60 * time.Second))
+		return nil
+	})
 
 	mu.Lock()
 	id := randID()
@@ -89,6 +119,7 @@ func wsHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		existing = append(existing, other.state)
 	}
+	_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
 	_ = conn.WriteMessage(websocket.TextMessage, mustJSON(map[string]interface{}{
 		"type":    "welcome",
 		"id":      id,
@@ -101,23 +132,40 @@ func wsHandler(w http.ResponseWriter, r *http.Request) {
 		"type":   "join",
 		"player": c.state,
 	})
-	for oc, other := range clients {
-		if oc == conn {
-			continue
-		}
-		_ = other.conn.WriteMessage(websocket.TextMessage, joinMsg)
-	}
+	broadcastLocked(joinMsg, conn)
 	mu.Unlock()
 
+	// ping to keep connection alive / detect dead clients
+	done := make(chan struct{})
+	go func() {
+		ticker := time.NewTicker(20 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				mu.Lock()
+				_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+				err := conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(10*time.Second))
+				mu.Unlock()
+				if err != nil {
+					_ = conn.Close()
+					return
+				}
+			case <-done:
+				return
+			}
+		}
+	}()
+
 	defer func() {
+		close(done)
 		mu.Lock()
-		delete(clients, conn)
-		leave := mustJSON(map[string]interface{}{"type": "leave", "id": id})
-		for _, other := range clients {
-			_ = other.conn.WriteMessage(websocket.TextMessage, leave)
+		removed := removeClientLocked(conn)
+		if removed != nil {
+			leave := mustJSON(map[string]interface{}{"type": "leave", "id": removed.id})
+			broadcastLocked(leave, nil)
 		}
 		mu.Unlock()
-		_ = conn.Close()
 	}()
 
 	for {
@@ -125,25 +173,23 @@ func wsHandler(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return
 		}
+		_ = conn.SetReadDeadline(time.Now().Add(60 * time.Second))
 		var in inboundState
 		if err := json.Unmarshal(data, &in); err != nil {
 			continue
 		}
 		mu.Lock()
-		c.state.X = in.X
-		c.state.Y = in.Y
-		c.state.Dir = in.Dir
-		c.state.Step = in.Step
-		c.state.Phase = in.Phase
-		out := mustJSON(map[string]interface{}{
-			"type":   "state",
-			"player": c.state,
-		})
-		for oc, other := range clients {
-			if oc == conn {
-				continue
-			}
-			_ = other.conn.WriteMessage(websocket.TextMessage, out)
+		if cur, ok := clients[conn]; ok {
+			cur.state.X = in.X
+			cur.state.Y = in.Y
+			cur.state.Dir = in.Dir
+			cur.state.Step = in.Step
+			cur.state.Phase = in.Phase
+			out := mustJSON(map[string]interface{}{
+				"type":   "state",
+				"player": cur.state,
+			})
+			broadcastLocked(out, conn)
 		}
 		mu.Unlock()
 	}
