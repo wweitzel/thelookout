@@ -32,10 +32,11 @@ type inboundState struct {
 }
 
 type client struct {
-	conn  *websocket.Conn
-	id    string
-	color string
-	state playerState
+	conn      *websocket.Conn
+	id        string
+	color     string
+	state     playerState
+	announced bool
 }
 
 var (
@@ -111,10 +112,10 @@ func wsHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	clients[conn] = c
 
-	// send welcome + existing players
+	// send welcome + existing players (only announced ones)
 	existing := make([]playerState, 0, len(clients))
 	for _, other := range clients {
-		if other.conn == conn {
+		if other.conn == conn || !other.announced {
 			continue
 		}
 		existing = append(existing, other.state)
@@ -126,13 +127,6 @@ func wsHandler(w http.ResponseWriter, r *http.Request) {
 		"color":   color,
 		"players": existing,
 	}))
-
-	// announce join to others
-	joinMsg := mustJSON(map[string]interface{}{
-		"type":   "join",
-		"player": c.state,
-	})
-	broadcastLocked(joinMsg, conn)
 	mu.Unlock()
 
 	// ping to keep connection alive / detect dead clients
@@ -161,7 +155,7 @@ func wsHandler(w http.ResponseWriter, r *http.Request) {
 		close(done)
 		mu.Lock()
 		removed := removeClientLocked(conn)
-		if removed != nil {
+		if removed != nil && removed.announced {
 			leave := mustJSON(map[string]interface{}{"type": "leave", "id": removed.id})
 			broadcastLocked(leave, nil)
 		}
@@ -185,11 +179,20 @@ func wsHandler(w http.ResponseWriter, r *http.Request) {
 			cur.state.Dir = in.Dir
 			cur.state.Step = in.Step
 			cur.state.Phase = in.Phase
-			out := mustJSON(map[string]interface{}{
-				"type":   "state",
-				"player": cur.state,
-			})
-			broadcastLocked(out, conn)
+			if !cur.announced {
+				cur.announced = true
+				joinMsg := mustJSON(map[string]interface{}{
+					"type":   "join",
+					"player": cur.state,
+				})
+				broadcastLocked(joinMsg, conn)
+			} else {
+				out := mustJSON(map[string]interface{}{
+					"type":   "state",
+					"player": cur.state,
+				})
+				broadcastLocked(out, conn)
+			}
 		}
 		mu.Unlock()
 	}
