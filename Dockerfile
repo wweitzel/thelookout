@@ -9,5 +9,6 @@ COPY cmd cmd
 
 RUN go build -o bin/api ./cmd/api
 RUN go build -o bin/chat ./cmd/chat
+RUN go build -o bin/lookout ./cmd/lookout
 
 CMD [ "./bin/api" ]
