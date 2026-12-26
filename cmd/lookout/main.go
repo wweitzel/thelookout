@@ -316,8 +316,8 @@ func bearLoop() {
 			announced++
 		}
 		if announced == 0 {
+			// keep schedule so quick reconnects/refreshes don't reset the timer
 			bear = bearState{}
-			bearScheduled = false
 			mu.Unlock()
 			continue
 		}
@@ -328,6 +328,12 @@ func bearLoop() {
 			bearSpawnAt = now.Add(15*time.Second + time.Duration(randInt(30))*time.Second)
 		}
 		if !bear.Active && bearScheduled && now.After(bearSpawnAt) {
+			// if lobby was empty for a while, give the returning player a fresh window
+			if now.Sub(bearSpawnAt) > 60*time.Second {
+				bearSpawnAt = now.Add(15*time.Second + time.Duration(randInt(30))*time.Second)
+				mu.Unlock()
+				continue
+			}
 			side := randInt(4)
 			var x, y float64
 			switch side {
