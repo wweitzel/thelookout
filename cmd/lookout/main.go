@@ -125,6 +125,8 @@ var (
 	bear          = bearState{}
 	bearSpawnAt   time.Time
 	bearScheduled bool
+	bearEatID     string
+	bearEatSec    float64
 )
 
 func randID() string {
@@ -318,6 +320,8 @@ func bearLoop() {
 		if announced == 0 {
 			// keep schedule so quick reconnects/refreshes don't reset the timer
 			bear = bearState{}
+			bearEatID = ""
+			bearEatSec = 0
 			mu.Unlock()
 			continue
 		}
@@ -399,6 +403,35 @@ func bearLoop() {
 					}
 				}
 				bear.Moving = moved
+
+				// server-side eat timer so idle/disconnected-feeling players don't stall the bear
+				touching := math.Abs(target.state.X-bear.X) < 12 && math.Abs(target.state.Y-bear.Y) < 12
+				if touching {
+					if bearEatID != target.state.ID {
+						bearEatID = target.state.ID
+						bearEatSec = 0
+					}
+					bearEatSec += dt / 1000.0
+					if bearEatSec >= 2.0 {
+						target.state.Phase = "dead"
+						bearEatID = ""
+						bearEatSec = 0
+						deathMsg := mustJSON(map[string]interface{}{
+							"type":   "state",
+							"player": target.state,
+						})
+						broadcastLocked(deathMsg, nil)
+					}
+				} else if bearEatID == target.state.ID {
+					bearEatSec -= dt / 900.0
+					if bearEatSec < 0 {
+						bearEatSec = 0
+						bearEatID = ""
+					}
+				}
+			} else {
+				bearEatID = ""
+				bearEatSec = 0
 			}
 
 			msg := mustJSON(map[string]interface{}{
@@ -406,6 +439,9 @@ func bearLoop() {
 				"bear": bear,
 			})
 			broadcastLocked(msg, nil)
+		} else {
+			bearEatID = ""
+			bearEatSec = 0
 		}
 		mu.Unlock()
 	}
