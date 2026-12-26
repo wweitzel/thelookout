@@ -231,7 +231,7 @@ func wsHandler(w http.ResponseWriter, r *http.Request) {
 	// schedule bear when first player arrives
 	if !bear.Active && !bearScheduled {
 		bearScheduled = true
-		bearSpawnAt = time.Now().Add(10*time.Second + time.Duration(randInt(20))*time.Second)
+		bearSpawnAt = time.Now().Add(10 * time.Second)
 	}
 	mu.Unlock()
 
@@ -408,12 +408,12 @@ func bearLoop() {
 		// schedule/spawn
 		if !bear.Active && !bearScheduled {
 			bearScheduled = true
-			bearSpawnAt = now.Add(10*time.Second + time.Duration(randInt(20))*time.Second)
+			bearSpawnAt = now.Add(10 * time.Second)
 		}
 		if !bear.Active && bearScheduled && now.After(bearSpawnAt) {
 			// if lobby was empty for a while, give the returning player a fresh window
 			if now.Sub(bearSpawnAt) > 60*time.Second {
-				bearSpawnAt = now.Add(10*time.Second + time.Duration(randInt(20))*time.Second)
+				bearSpawnAt = now.Add(10 * time.Second)
 				mu.Unlock()
 				continue
 			}
