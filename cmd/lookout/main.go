@@ -5,6 +5,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"log"
+	"math"
+	mathrand "math/rand"
 	"net/http"
 	"os"
 	"sync"
@@ -39,14 +41,89 @@ type client struct {
 	announced bool
 }
 
+type bearState struct {
+	Active bool    `json:"active"`
+	X      float64 `json:"x"`
+	Y      float64 `json:"y"`
+	Dir    int     `json:"dir"`
+	Moving bool    `json:"moving"`
+}
+
+const (
+	tileSize = 16
+	mapCols  = 15
+	mapRows  = 38
+)
+
+var lookoutMap = [][]int{
+	{9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9},
+	{9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9},
+	{9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9},
+	{2, 2, 2, 2, 2, 2, 9, 9, 9, 9, 9, 9, 9, 9, 9},
+	{2, 2, 3, 3, 3, 3, 9, 9, 9, 9, 9, 9, 9, 9, 9},
+	{2, 2, 2, 5, 2, 2, 9, 9, 9, 9, 9, 9, 9, 9, 9},
+	{2, 2, 2, 5, 2, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9},
+	{2, 2, 2, 5, 2, 9, 9, 9, 9, 9, 9, 9, 10, 9, 9},
+	{2, 2, 2, 5, 2, 2, 9, 9, 9, 9, 9, 9, 9, 9, 9},
+	{2, 2, 2, 5, 2, 2, 9, 9, 9, 9, 9, 9, 9, 9, 9},
+	{2, 2, 2, 5, 2, 9, 9, 9, 9, 9, 10, 9, 9, 9, 9},
+	{2, 2, 2, 5, 2, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9},
+	{2, 2, 2, 5, 2, 2, 9, 9, 9, 9, 9, 9, 9, 9, 9},
+	{2, 2, 2, 5, 2, 2, 9, 9, 9, 9, 9, 9, 9, 9, 9},
+	{2, 2, 2, 5, 2, 9, 9, 9, 9, 9, 9, 9, 10, 9, 9},
+	{2, 2, 2, 5, 2, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9},
+	{2, 2, 2, 5, 2, 2, 9, 9, 9, 9, 9, 9, 9, 9, 9},
+	{2, 2, 2, 5, 2, 2, 9, 9, 9, 9, 9, 9, 9, 9, 9},
+	{2, 2, 2, 5, 2, 2, 9, 9, 9, 10, 9, 9, 9, 9, 9},
+	{2, 2, 2, 5, 2, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9},
+	{2, 2, 2, 5, 2, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9},
+	{2, 2, 2, 5, 2, 2, 9, 9, 9, 9, 9, 9, 9, 9, 9},
+	{2, 2, 2, 5, 2, 2, 9, 9, 9, 9, 10, 9, 9, 9, 9},
+	{2, 2, 2, 5, 2, 2, 9, 9, 9, 9, 9, 9, 9, 9, 9},
+	{2, 2, 2, 5, 2, 2, 9, 9, 9, 9, 9, 9, 9, 9, 9},
+	{2, 2, 2, 5, 2, 2, 2, 9, 9, 9, 9, 9, 9, 9, 9},
+	{2, 2, 2, 5, 2, 2, 2, 9, 9, 9, 9, 9, 9, 9, 9},
+	{2, 2, 2, 5, 2, 2, 2, 9, 9, 9, 9, 9, 9, 9, 9},
+	{2, 2, 2, 5, 2, 2, 2, 2, 9, 9, 9, 9, 9, 9, 9},
+	{0, 2, 2, 5, 2, 2, 2, 2, 0, 0, 9, 9, 9, 9, 9},
+	{0, 0, 2, 5, 2, 2, 2, 0, 0, 0, 0, 0, 9, 9, 9},
+	{0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 8, 0, 0, 0, 0},
+	{7, 0, 0, 1, 1, 0, 1, 1, 0, 0, 0, 0, 0, 0, 7},
+	{7, 0, 8, 0, 1, 0, 0, 1, 1, 0, 0, 0, 0, 0, 7},
+	{0, 0, 0, 0, 1, 1, 0, 0, 1, 1, 0, 8, 0, 0, 0},
+	{0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 0, 0},
+	{1, 1, 0, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 0, 0},
+	{1, 0, 0, 6, 6, 0, 1, 0, 0, 0, 0, 1, 1, 0, 0},
+}
+
+func isBearSolid(px, py float64) bool {
+	points := [][2]float64{{px + 2, py + 5}, {px + 15, py + 5}, {px + 2, py + 15}, {px + 15, py + 15}, {px + 8, py + 10}}
+	for _, p := range points {
+		tx := int(p[0]) / tileSize
+		ty := int(p[1]) / tileSize
+		if tx < 0 || ty < 0 || tx >= mapCols || ty >= mapRows {
+			continue
+		}
+		t := lookoutMap[ty][tx]
+		// same solids as player, plus ladder
+		if t == 2 || t == 4 || t == 6 || t == 7 || t == 9 || t == 10 || t == 5 {
+			return true
+		}
+	}
+	return false
+}
+
 var (
 	upgrader = websocket.Upgrader{
 		CheckOrigin: func(r *http.Request) bool { return true },
 	}
-	mu      sync.Mutex
-	clients = make(map[*websocket.Conn]*client)
-	colors  = []string{"#2f6f8f", "#d08a4a", "#7a5fa8", "#3f8f6a", "#c85a6a"}
-	nextCol = 0
+	mu            sync.Mutex
+	clients       = make(map[*websocket.Conn]*client)
+	colors        = []string{"#2f6f8f", "#d08a4a", "#7a5fa8", "#3f8f6a", "#c85a6a"}
+	nextCol       = 0
+	bear          = bearState{}
+	bearSpawnAt   time.Time
+	bearScheduled bool
 )
 
 func randID() string {
@@ -58,6 +135,13 @@ func randID() string {
 func mustJSON(v interface{}) []byte {
 	b, _ := json.Marshal(v)
 	return b
+}
+
+func randInt(n int) int {
+	if n <= 0 {
+		return 0
+	}
+	return mathrand.Intn(n)
 }
 
 func removeClientLocked(conn *websocket.Conn) *client {
@@ -126,7 +210,13 @@ func wsHandler(w http.ResponseWriter, r *http.Request) {
 		"id":      id,
 		"color":   color,
 		"players": existing,
+		"bear":    bear,
 	}))
+	// schedule bear when first player arrives
+	if !bear.Active && !bearScheduled {
+		bearScheduled = true
+		bearSpawnAt = time.Now().Add(15*time.Second + time.Duration(randInt(30))*time.Second)
+	}
 	mu.Unlock()
 
 	// ping to keep connection alive / detect dead clients
@@ -198,11 +288,124 @@ func wsHandler(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func bearLoop() {
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+	last := time.Now()
+	for now := range ticker.C {
+		dt := now.Sub(last).Seconds() * 1000 // ms
+		if dt > 100 {
+			dt = 100
+		}
+		last = now
+
+		mu.Lock()
+		// count announced players
+		announced := 0
+		var target *client
+		minDist := math.MaxFloat64
+		for _, c := range clients {
+			if !c.announced {
+				continue
+			}
+			announced++
+		}
+		if announced == 0 {
+			bear = bearState{}
+			bearScheduled = false
+			mu.Unlock()
+			continue
+		}
+
+		// schedule/spawn
+		if !bear.Active && !bearScheduled {
+			bearScheduled = true
+			bearSpawnAt = now.Add(15*time.Second + time.Duration(randInt(30))*time.Second)
+		}
+		if !bear.Active && bearScheduled && now.After(bearSpawnAt) {
+			side := randInt(4)
+			var x, y float64
+			switch side {
+			case 0:
+				x, y = -28, float64(randInt(mapRows*tileSize))
+			case 1:
+				x, y = float64(mapCols*tileSize+12), float64(randInt(mapRows*tileSize))
+			case 2:
+				x, y = float64(randInt(mapCols*tileSize)), -28
+			default:
+				x, y = float64(randInt(mapCols*tileSize)), float64(mapRows*tileSize+12)
+			}
+			dir := 1
+			if x >= float64(mapCols*tileSize/2) {
+				dir = -1
+			}
+			bear = bearState{Active: true, X: x, Y: y, Dir: dir, Moving: false}
+			bearScheduled = false
+		}
+
+		if bear.Active {
+			// find nearest announced living player
+			for _, c := range clients {
+				if !c.announced || c.state.Phase == "dead" {
+					continue
+				}
+				dx := c.state.X - bear.X
+				dy := c.state.Y - bear.Y
+				d := math.Sqrt(dx*dx + dy*dy)
+				if d < minDist {
+					minDist = d
+					target = c
+				}
+			}
+
+			if target != nil {
+				dx := target.state.X - bear.X
+				dy := target.state.Y - bear.Y
+				dist := math.Sqrt(dx*dx + dy*dy)
+				if dx > 1 {
+					bear.Dir = 1
+				} else if dx < -1 {
+					bear.Dir = -1
+				}
+				moved := false
+				speed := 0.045
+				if dist > 0.5 {
+					step := speed * dt
+					if step > dist {
+						step = dist
+					}
+					mx := (dx / dist) * step
+					my := (dy / dist) * step
+					tryX := bear.X + mx
+					if !isBearSolid(tryX, bear.Y) {
+						bear.X = tryX
+						moved = true
+					}
+					tryY := bear.Y + my
+					if !isBearSolid(bear.X, tryY) {
+						bear.Y = tryY
+						moved = true
+					}
+				}
+				bear.Moving = moved
+			}
+
+			msg := mustJSON(map[string]interface{}{
+				"type": "bear",
+				"bear": bear,
+			})
+			broadcastLocked(msg, nil)
+		}
+		mu.Unlock()
+	}
+}
+
 func main() {
 	port := os.Getenv("PORT")
 	if port == "" {
 		port = "8183"
 	}
+	go bearLoop()
 	log.Printf("lookout server listening on :%s", port)
 	log.Fatal(http.ListenAndServe(":"+port, http.HandlerFunc(wsHandler)))
 }
