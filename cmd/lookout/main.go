@@ -114,6 +114,15 @@ func isBearSolid(px, py float64) bool {
 	return false
 }
 
+type botState struct {
+	Active    bool
+	State     playerState
+	TargetX   float64
+	TargetY   float64
+	WaitUntil time.Time
+	NextThink time.Time
+}
+
 var (
 	upgrader = websocket.Upgrader{
 		CheckOrigin: func(r *http.Request) bool { return true },
@@ -127,6 +136,7 @@ var (
 	bearScheduled bool
 	bearEatID     string
 	bearEatSec    float64
+	roamBot       botState
 )
 
 func randID() string {
@@ -200,12 +210,15 @@ func wsHandler(w http.ResponseWriter, r *http.Request) {
 	clients[conn] = c
 
 	// send welcome + existing players (only announced ones)
-	existing := make([]playerState, 0, len(clients))
+	existing := make([]playerState, 0, len(clients)+1)
 	for _, other := range clients {
 		if other.conn == conn || !other.announced {
 			continue
 		}
 		existing = append(existing, other.state)
+	}
+	if roamBot.Active {
+		existing = append(existing, roamBot.State)
 	}
 	_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
 	_ = conn.WriteMessage(websocket.TextMessage, mustJSON(map[string]interface{}{
@@ -309,8 +322,6 @@ func bearLoop() {
 		mu.Lock()
 		// count announced players
 		announced := 0
-		var target *client
-		minDist := math.MaxFloat64
 		for _, c := range clients {
 			if !c.announced {
 				continue
@@ -322,8 +333,70 @@ func bearLoop() {
 			bear = bearState{}
 			bearEatID = ""
 			bearEatSec = 0
+			if roamBot.Active {
+				roamBot = botState{}
+			}
 			mu.Unlock()
 			continue
+		}
+
+		// solo bot: make the world feel alive when there's only one real player
+		if announced == 1 && !roamBot.Active {
+			roamBot = botState{
+				Active: true,
+				State: playerState{
+					ID:    "bot-roamer",
+					Color: "#9a7a5a",
+					X:     9 * 16,
+					Y:     35 * 16,
+					Dir:   -1,
+					Step:  0,
+					Phase: "play",
+				},
+				TargetX:   6 * 16,
+				TargetY:   35 * 16,
+				WaitUntil: now.Add(1200 * time.Millisecond),
+				NextThink: now,
+			}
+			broadcastLocked(mustJSON(map[string]interface{}{"type": "join", "player": roamBot.State}), nil)
+		} else if announced > 1 && roamBot.Active {
+			leaveID := roamBot.State.ID
+			roamBot = botState{}
+			broadcastLocked(mustJSON(map[string]interface{}{"type": "leave", "id": leaveID}), nil)
+		}
+
+		// move bot
+		if roamBot.Active && roamBot.State.Phase != "dead" {
+			if now.After(roamBot.WaitUntil) {
+				dx := roamBot.TargetX - roamBot.State.X
+				dy := roamBot.TargetY - roamBot.State.Y
+				dist := math.Sqrt(dx*dx + dy*dy)
+				if dist < 2 {
+					roamBot.State.Step = 0
+					// pick next roam target (stay near ground)
+					choices := [][2]float64{{2 * 16, 35 * 16}, {5 * 16, 34 * 16}, {8 * 16, 35 * 16}, {11 * 16, 35 * 16}, {7 * 16, 35 * 16}, {3 * 16, 35 * 16}}
+					pick := choices[randInt(len(choices))]
+					roamBot.TargetX = pick[0]
+					roamBot.TargetY = pick[1]
+					roamBot.WaitUntil = now.Add(time.Duration(800+randInt(1800)) * time.Millisecond)
+				} else {
+					step := 0.03 * dt
+					if step > dist {
+						step = dist
+					}
+					roamBot.State.X += (dx / dist) * step
+					roamBot.State.Y += (dy / dist) * step
+					if dx > 0.5 {
+						roamBot.State.Dir = 1
+					} else if dx < -0.5 {
+						roamBot.State.Dir = -1
+					}
+					roamBot.State.Step = int(now.UnixMilli()/180) % 4
+				}
+			} else {
+				roamBot.State.Step = 0
+			}
+			broadcastLocked(mustJSON(map[string]interface{}{"type": "state", "player": roamBot.State}), nil)
 		}
 
 		// schedule/spawn
@@ -359,7 +432,9 @@ func bearLoop() {
 		}
 
 		if bear.Active {
-			// find nearest announced living player
+			// find nearest announced living target (real players + solo bot)
+			var target *client
+			minDist := math.MaxFloat64
 			for _, c := range clients {
 				if !c.announced || c.state.Phase == "dead" {
 					continue
@@ -372,10 +447,33 @@ func bearLoop() {
 					target = c
 				}
 			}
+			// include bot as target candidate
+			botTarget := false
+			if roamBot.Active && roamBot.State.Phase != "dead" {
+				dx := roamBot.State.X - bear.X
+				dy := roamBot.State.Y - bear.Y
+				d := math.Sqrt(dx*dx + dy*dy)
+				if d < minDist {
+					minDist = d
+					target = nil
+					botTarget = true
+				}
+			}
 
-			if target != nil {
-				dx := target.state.X - bear.X
-				dy := target.state.Y - bear.Y
+			var targetX, targetY float64
+			var targetID string
+			hasTarget := false
+			if botTarget {
+				targetX, targetY, targetID = roamBot.State.X, roamBot.State.Y, roamBot.State.ID
+				hasTarget = true
+			} else if target != nil {
+				targetX, targetY, targetID = target.state.X, target.state.Y, target.state.ID
+				hasTarget = true
+			}
+
+			if hasTarget {
+				dx := targetX - bear.X
+				dy := targetY - bear.Y
 				dist := math.Sqrt(dx*dx + dy*dy)
 				if dx > 1 {
 					bear.Dir = 1
@@ -405,24 +503,25 @@ func bearLoop() {
 				bear.Moving = moved
 
 				// server-side eat timer so idle/disconnected-feeling players don't stall the bear
-				touching := math.Abs(target.state.X-bear.X) < 12 && math.Abs(target.state.Y-bear.Y) < 12
+				touching := math.Abs(targetX-bear.X) < 12 && math.Abs(targetY-bear.Y) < 12
 				if touching {
-					if bearEatID != target.state.ID {
-						bearEatID = target.state.ID
+					if bearEatID != targetID {
+						bearEatID = targetID
 						bearEatSec = 0
 					}
 					bearEatSec += dt / 1000.0
 					if bearEatSec >= 2.0 {
-						target.state.Phase = "dead"
+						if botTarget {
+							roamBot.State.Phase = "dead"
+							broadcastLocked(mustJSON(map[string]interface{}{"type": "state", "player": roamBot.State}), nil)
+						} else if target != nil {
+							target.state.Phase = "dead"
+							broadcastLocked(mustJSON(map[string]interface{}{"type": "state", "player": target.state}), nil)
+						}
 						bearEatID = ""
 						bearEatSec = 0
-						deathMsg := mustJSON(map[string]interface{}{
-							"type":   "state",
-							"player": target.state,
-						})
-						broadcastLocked(deathMsg, nil)
 					}
-				} else if bearEatID == target.state.ID {
+				} else if bearEatID == targetID {
 					bearEatSec -= dt / 900.0
 					if bearEatSec < 0 {
 						bearEatSec = 0
