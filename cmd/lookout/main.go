@@ -100,14 +100,14 @@ var lookoutMap = [][]int{
 func isBearSolid(px, py float64) bool {
 	points := [][2]float64{{px + 2, py + 5}, {px + 15, py + 5}, {px + 2, py + 15}, {px + 15, py + 15}, {px + 8, py + 10}}
 	for _, p := range points {
-		tx := int(p[0]) / tileSize
-		ty := int(p[1]) / tileSize
+		tx := int(math.Floor(p[0] / float64(tileSize)))
+		ty := int(math.Floor(p[1] / float64(tileSize)))
 		if tx < 0 || ty < 0 || tx >= mapCols || ty >= mapRows {
 			continue
 		}
 		t := lookoutMap[ty][tx]
-		// same solids as player, plus ladder
-		if t == 2 || t == 4 || t == 6 || t == 7 || t == 9 || t == 10 || t == 5 {
+		// solid mountain/walls + ladder (bear can't climb). Air is passable.
+		if t == 2 || t == 4 || t == 5 || t == 6 || t == 7 {
 			return true
 		}
 	}
@@ -430,20 +430,16 @@ func bearLoop() {
 			bearSpawnAt = now.Add(10 * time.Second)
 		}
 		if !bear.Active && bearScheduled && now.After(bearSpawnAt) {
-			side := randInt(4)
-			var x, y float64
-			switch side {
-			case 0:
-				x, y = -28, float64(randInt(mapRows*tileSize))
-			case 1:
-				x, y = float64(mapCols*tileSize+12), float64(randInt(mapRows*tileSize))
-			case 2:
-				x, y = float64(randInt(mapCols*tileSize)), -28
-			default:
-				x, y = float64(randInt(mapCols*tileSize)), float64(mapRows*tileSize+12)
-			}
+			// Spawn at ground level from left/right so it can actually enter the map.
+			side := randInt(2)
+			y := float64(35 * tileSize)
+			var x float64
 			dir := 1
-			if x >= float64(mapCols*tileSize/2) {
+			if side == 0 {
+				x = -28
+				dir = 1
+			} else {
+				x = float64(mapCols*tileSize + 12)
 				dir = -1
 			}
 			bear = bearState{Active: true, X: x, Y: y, Dir: dir, Moving: false}
