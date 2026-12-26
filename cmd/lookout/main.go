@@ -453,17 +453,14 @@ func bearLoop() {
 					target = c
 				}
 			}
-			// include bot as target candidate
+			// include bot as target candidate only when no real alive player is available
 			botTarget := false
-			if roamBot.Active && roamBot.State.Phase != "dead" {
+			if target == nil && roamBot.Active && roamBot.State.Phase != "dead" {
 				dx := roamBot.State.X - bear.X
 				dy := roamBot.State.Y - bear.Y
 				d := math.Sqrt(dx*dx + dy*dy)
-				if d < minDist {
-					minDist = d
-					target = nil
-					botTarget = true
-				}
+				minDist = d
+				botTarget = true
 			}
 
 			var targetX, targetY float64
