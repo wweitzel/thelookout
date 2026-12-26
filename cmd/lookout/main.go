@@ -342,20 +342,22 @@ func bearLoop() {
 
 		// solo bot: make the world feel alive when there's only one real player
 		if announced == 1 && !roamBot.Active {
+			spawnSpots := [][2]float64{{2 * 16, 35 * 16}, {5 * 16, 34 * 16}, {8 * 16, 35 * 16}, {11 * 16, 35 * 16}, {13 * 16, 35 * 16}}
+			spawn := spawnSpots[randInt(len(spawnSpots))]
 			roamBot = botState{
 				Active: true,
 				State: playerState{
 					ID:    "bot-roamer",
-					Color: "#9a7a5a",
-					X:     9 * 16,
-					Y:     35 * 16,
-					Dir:   -1,
+					Color: colors[randInt(len(colors))],
+					X:     spawn[0],
+					Y:     spawn[1],
+					Dir:   1,
 					Step:  0,
 					Phase: "play",
 				},
-				TargetX:   6 * 16,
-				TargetY:   35 * 16,
-				WaitUntil: now.Add(1200 * time.Millisecond),
+				TargetX:   spawn[0],
+				TargetY:   spawn[1],
+				WaitUntil: now.Add(300 * time.Millisecond),
 				NextThink: now,
 			}
 			broadcastLocked(mustJSON(map[string]interface{}{"type": "join", "player": roamBot.State}), nil)
@@ -373,14 +375,18 @@ func bearLoop() {
 				dist := math.Sqrt(dx*dx + dy*dy)
 				if dist < 2 {
 					roamBot.State.Step = 0
-					// pick next roam target (stay near ground)
-					choices := [][2]float64{{2 * 16, 35 * 16}, {5 * 16, 34 * 16}, {8 * 16, 35 * 16}, {11 * 16, 35 * 16}, {7 * 16, 35 * 16}, {3 * 16, 35 * 16}}
+					// pick next roam target (ground-level wandering)
+					choices := [][2]float64{
+						{1 * 16, 35 * 16}, {2 * 16, 35 * 16}, {4 * 16, 35 * 16}, {6 * 16, 35 * 16},
+						{8 * 16, 35 * 16}, {10 * 16, 35 * 16}, {12 * 16, 35 * 16}, {13 * 16, 35 * 16},
+						{3 * 16, 34 * 16}, {7 * 16, 35 * 16}, {9 * 16, 34 * 16},
+					}
 					pick := choices[randInt(len(choices))]
 					roamBot.TargetX = pick[0]
 					roamBot.TargetY = pick[1]
-					roamBot.WaitUntil = now.Add(time.Duration(800+randInt(1800)) * time.Millisecond)
+					roamBot.WaitUntil = now.Add(time.Duration(200+randInt(900)) * time.Millisecond)
 				} else {
-					step := 0.03 * dt
+					step := 0.055 * dt
 					if step > dist {
 						step = dist
 					}
@@ -391,7 +397,7 @@ func bearLoop() {
 					} else if dx < -0.5 {
 						roamBot.State.Dir = -1
 					}
-					roamBot.State.Step = int(now.UnixMilli()/180) % 4
+					roamBot.State.Step = int(now.UnixMilli()/140) % 4
 				}
 			} else {
 				roamBot.State.Step = 0
