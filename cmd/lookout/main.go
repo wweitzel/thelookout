@@ -31,6 +31,7 @@ type inboundState struct {
 	Dir   int     `json:"dir"`
 	Step  int     `json:"step"`
 	Phase string  `json:"phase"`
+	Color string  `json:"color"`
 }
 
 type client struct {
@@ -269,6 +270,10 @@ func wsHandler(w http.ResponseWriter, r *http.Request) {
 			cur.state.Dir = in.Dir
 			cur.state.Step = in.Step
 			cur.state.Phase = in.Phase
+			if in.Color != "" {
+				cur.state.Color = in.Color
+				cur.color = in.Color
+			}
 			if !cur.announced {
 				cur.announced = true
 				joinMsg := mustJSON(map[string]interface{}{
