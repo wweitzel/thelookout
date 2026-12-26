@@ -137,6 +137,7 @@ var (
 	bearEatID     string
 	bearEatSec    float64
 	roamBot       botState
+	emptySince    time.Time
 )
 
 func randID() string {
@@ -333,8 +334,29 @@ func bearLoop() {
 			if roamBot.Active {
 				roamBot = botState{}
 			}
+			if emptySince.IsZero() {
+				emptySince = now
+			}
+			// if empty for long enough, reset spawn schedule so next real join gets full 10s
+			if now.Sub(emptySince) > 30*time.Second {
+				bear = bearState{}
+				bearScheduled = false
+				bearSpawnAt = time.Time{}
+				bearEatID = ""
+				bearEatSec = 0
+			}
 			mu.Unlock()
 			continue
+		}
+		// if lobby was empty and a player returned, give a fresh 10s spawn window
+		if !emptySince.IsZero() {
+			emptySince = time.Time{}
+			if !bear.Active {
+				bearScheduled = true
+				bearSpawnAt = now.Add(10 * time.Second)
+				bearEatID = ""
+				bearEatSec = 0
+			}
 		}
 
 		// solo bot: make the world feel alive when there's only one real player
@@ -408,12 +430,6 @@ func bearLoop() {
 			bearSpawnAt = now.Add(10 * time.Second)
 		}
 		if !bear.Active && bearScheduled && now.After(bearSpawnAt) {
-			// if lobby was empty for a while, give the returning player a fresh window
-			if now.Sub(bearSpawnAt) > 60*time.Second {
-				bearSpawnAt = now.Add(10 * time.Second)
-				mu.Unlock()
-				continue
-			}
 			side := randInt(4)
 			var x, y float64
 			switch side {
