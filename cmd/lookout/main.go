@@ -329,10 +329,7 @@ func bearLoop() {
 			announced++
 		}
 		if announced == 0 {
-			// keep schedule so quick reconnects/refreshes don't reset the timer
-			bear = bearState{}
-			bearEatID = ""
-			bearEatSec = 0
+			// keep schedule/bear so quick reconnects don't make it disappear
 			if roamBot.Active {
 				roamBot = botState{}
 			}
